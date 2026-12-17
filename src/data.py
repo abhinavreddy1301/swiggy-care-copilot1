@@ -5,14 +5,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from src.features import engineer
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data/raw"
 CLEAN = ROOT / "data/processed"
 DOC = ROOT / "docs"
 MODELS = ROOT / "models"
-SEED = 2604
+SEED = 42
 LABELS = [
     "late_delivery",
     "wrong_or_missing_item",
@@ -74,6 +73,7 @@ def clean_orders(raw):
             raise ValueError(f"Expected whole numbers in {col}")
     if x.isna().any().any():
         raise ValueError("Missing required fields")
+    x["is_high_value_order"] = outliers(x.order_value_inr)
     return x
 
 
@@ -91,60 +91,80 @@ def clean_tickets(raw, ids):
     return t
 
 
+def read_orders(path=RAW / "orders.csv"):
+    return pd.read_csv(path)
+
+
+def read_tickets(path=RAW / "tickets.csv"):
+    return pd.read_csv(path)
+
+
+def audit_orders(df):
+    return {
+        "shape": df.shape,
+        "dtypes": df.dtypes,
+        "missing": df.isna().sum(),
+        "duplicates": int(df.duplicated().sum()),
+        "describe": df.describe(),
+    }
+
+
+def outliers(values):
+    low, high = values.quantile([0.25, 0.75])
+    span = 1.5 * (high - low)
+    return (values < low - span) | (values > high + span)
+
+
 def prepare():
-    CLEAN.mkdir(parents=True, exist_ok=True)
-    DOC.mkdir(exist_ok=True)
-    MODELS.mkdir(exist_ok=True)
-    orders, tickets = [
-        pd.read_csv(RAW / name) for name in ("orders.csv", "tickets.csv")
-    ]
-    x = clean_orders(orders)
-    t = clean_tickets(tickets, x.order_id)
-    audit = "# Data audit\n"
-    for name, raw, clean in [("orders", orders, x), ("tickets", tickets, t)]:
-        clean.to_csv(CLEAN / f"{name}.csv", index=False)
-        audit += f"\n## {name}\n\nRaw {raw.shape}, exact duplicates removed {raw.duplicated().sum()}, final {clean.shape}.\n\n"
-        audit += (
-            pd.DataFrame(
-                {
-                    "raw nulls": raw.isna().sum(),
-                    "final nulls": clean.isna().sum(),
-                    "final type": clean.dtypes.astype(str),
-                }
-            ).to_markdown()
-            + "\n"
-        )
-    audit += f"""
-Dates parsed day first and exported in ISO format. Fixed synthetic defaults avoid
-estimating statistics on holdout rows. Age uses the rounded midpoint (42, excluded
-from prediction), rating the generator mean (4.1). Blank categories become Unknown.
-Conflicting IDs, missing required fields, invalid numeric ranges and broken ticket
-links fail preparation. No such failures remained.
-Retained {x.order_value_inr.ge(4500).sum()} values at or above INR 4500 (generator injection
-boundary). These are valid stress cases. Log value reduces skew.
-Ticket order links are randomly assigned and cannot label refund outcomes.
+    for directory in (CLEAN, DOC, MODELS):
+        directory.mkdir(parents=True, exist_ok=True)
+    raw = read_orders()
+    result = audit_orders(raw)
+    x = clean_orders(raw)
+    tickets = clean_tickets(read_tickets(), x.order_id)
+    tickets.to_csv(CLEAN / "tickets.csv", index=False)
+    x.to_csv(CLEAN / "orders_clean.csv", index=False)
+    columns = pd.DataFrame(
+        {
+            "raw type": result["dtypes"].astype(str),
+            "raw nulls": result["missing"],
+            "after deduplication": raw.drop_duplicates().isna().sum(),
+            "clean nulls": x.isna().sum(),
+        }
+    )
+    doc = f"""# Data audit
+
+| Source | Rows | Columns | Exact duplicates |
+|---|---:|---:|---:|
+| Raw orders | {len(raw)} | {raw.shape[1]} | {result["duplicates"]} |
+| Clean orders | {len(x)} | {x.shape[1]} | {x.duplicated().sum()} |
+| Raw tickets | {len(read_tickets())} | {tickets.shape[1]} | {read_tickets().duplicated().sum()} |
+
+Raw shape {result["shape"]}. The clean data covers {x.customer_id.nunique()} customers
+and {x.refund_requested.sum()} requests ({x.refund_requested.mean():.3%}).
+
+{columns.to_markdown()}
+
+## Raw numeric description
+
+{result["describe"].T.to_markdown(floatfmt=".5f")}
+
+## Decisions
+
+Keep the first identical record to avoid duplicate weight. Reject conflicting IDs,
+broken ticket references and impossible ranges. Parse dates as DD-MM-YYYY.
+Blank categories receive Unknown. Fill rating with 4.1, the generator's normal
+mean, to give missing restaurants typical quality. Use 42 for missing age,
+the rounded midpoint of the uniform adult range, to avoid inventing extreme ages.
+Flag {x.is_high_value_order.sum()} orders outside the 1.5 IQR fences after deduplication.
+Only {x.order_value_inr.ge(4500).sum()} reach the injected INR 4500 boundary.
+Deleting all flagged orders would remove many genuine high-spend profiles.
+Synthetic transactions may violate handbook limits. Treat those as observations.
+Tickets link to random orders and cannot serve as refund labels.
 """
-    (DOC / "data_audit.md").write_text(audit, encoding="utf8")
-    x["delay_min"] = engineer(x).delay_min
-    x["delay band (min)"] = pd.cut(
-        x.delay_min, [-1, 0, 29, 59, np.inf], labels=["on time", "1-29", "30-59", "60+"]
-    )
-    eda = (
-        "# Refund requests\n\n"
-        + x.refund_requested.value_counts().to_frame("orders").to_markdown()
-    )
-    eda += f"\n\nOverall request rate {x.refund_requested.mean():.2%}. Associations are descriptive.\n"
-    for col in ["city", "payment_mode", "membership_level", "delay band (min)"]:
-        table = x.groupby(col, observed=True).refund_requested.agg(
-            ["size", "sum", "mean"]
-        )
-        eda += f"\n## {col}\n\n" + table.to_markdown(floatfmt=".4f") + "\n"
-        eda += f"\nHighest observed rate for {table['mean'].idxmax()} ({table['mean'].max():.2%}). Compare sample sizes before interpreting differences.\n"
-    eda += "\n## Numerical summary\n\n" + x.describe(include=np.number).T.to_markdown(
-        floatfmt=".2f"
-    )
-    eda += f"\n\nMedian delay {x.delay_min.median()} min versus maximum {x.delay_min.max()} min. Long delays make the mean sensitive to extreme orders.\n"
-    (DOC / "eda_findings.md").write_text(eda, encoding="utf8")
+    (DOC / "data_audit.md").write_text(doc, encoding="utf8")
+    print(x.shape, x.is_high_value_order.sum())
+    return x
 
 
 if __name__ == "__main__":
