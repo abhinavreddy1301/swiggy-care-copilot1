@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from src.data import RAW, clean_orders, clean_tickets
-from src.features import engineer
+from src.features import build_features
 
 
 def test_clean():
@@ -26,11 +26,23 @@ def test_features():
     x = pd.read_csv(RAW / "orders.csv", nrows=1).assign(
         actual_delivery_min=60, promised_eta_min=40, weather="Rain", order_hour=22
     )
-    out = engineer(x)
-    assert out.iloc[0][["delay_min", "delay_ratio", "peak", "rain"]].tolist() == [
+    out = build_features(clean_orders(x))
+    assert out.iloc[0][
+        ["delay_min", "delay_ratio", "peak", "weather_Rain"]
+    ].tolist() == [
         20,
         0.5,
         1,
         1,
     ]
-    assert not {"order_id", "customer_id", "refund_requested"} & set(out)
+    assert {"order_id", "customer_id", "refund_requested"} <= set(out)
+    clean = clean_orders(pd.read_csv(RAW / "orders.csv"))
+    assert clean.is_high_value_order.sum() == 410
+    f = build_features(clean)
+    assert not f.distance_band.isna().any()
+    assert (f.delay_min == clean.actual_delivery_min - clean.promised_eta_min).all()
+    assert f.groupby("membership_level").membership_level_code.first().to_dict() == {
+        "Basic": 0,
+        "Silver": 1,
+        "Gold": 2,
+    }

@@ -63,3 +63,14 @@ Only 8 reach the injected INR 4500 boundary.
 Deleting all flagged orders would remove many genuine high-spend profiles.
 Synthetic transactions may violate handbook limits. Treat those as observations.
 Tickets link to random orders and cannot serve as refund labels.
+
+## Features
+
+Distance bands in km are near [0, 3], mid (3, 7] and far above 7.
+Basic = 0, Silver = 1 and Gold = 2 preserve benefit order.
+Alphabetical coding would place Gold below Silver, reversing their relative rank.
+Nominal fields use one-hot indicators. Weekdays start at zero on Monday.
+Signed delay preserves early deliveries. Positive delay, peak hours, baskets of
+at least five and tenure capped at 400 days capture nonlinearities in this simulation.
+Only training folds fit modelling scalers so held-out means cannot influence training.
+Full-data cleaning statistics and unsupervised segmentation are known simplifications.
