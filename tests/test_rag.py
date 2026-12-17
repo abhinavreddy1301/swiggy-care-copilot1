@@ -1,37 +1,25 @@
-from src.llm import INSUFFICIENT, build_prompt, mock_llm
-from src.rag import index, retrieve_policy
+from src.llm import INSUFFICIENT, build_prompt, mock_llm, answer
+from src.rag import index, retrieve, cosine_sim
+from src.retrieval_eval import OUTSIDE
 
 
 def test_handbook():
-    assert len(index()[0]) == 12
-    for n, q in enumerate(
-        [
-            "My food arrived 50 minutes late.",
-            "How long does a card refund take?",
-            "One item is missing from my order.",
-            "My food was stale.",
-            "My UPI payment was deducted but order was not confirmed.",
-            "Can I pay cash on delivery?",
-            "Can I cancel my order?",
-            "Can I combine promo codes?",
-            "How do I change my mobile number?",
-            "My app keeps crashing.",
-            "What are Gold membership benefits?",
-            "How is an unresolved ticket escalated?",
-        ],
-        1,
-    ):
-        hits = retrieve_policy(q)
-        expected = f"P{n:02}"
-        body = next(h["text"] for h in hits if h["policy_id"] == expected)
-        answer = mock_llm(q, hits)
-        assert answer == f"[{expected}] {body}" and answer in build_prompt(q, hits)
+    assert len(index()) == 12 and len(index()[0]["vector"]) == 384
+    assert cosine_sim([1, 0], [0, 1]) == 0
+    q = "How long does a card refund take?"
+    hits = retrieve(q)
+    assert len(hits) == 3 and hits[0]["chunk_id"] == "P02"
+    assert hits[0]["score"] >= hits[1]["score"] >= hits[2]["score"]
+    prompt = build_prompt(q, hits, [])
+    assert answer(q) == mock_llm(prompt) == mock_llm(prompt)
+    assert answer(q).endswith("[P02]") and "5 to 7" in answer(q)
+    assert (
+        mock_llm(build_prompt("name?", [{"source": "MEMORY", "text": "Aarav"}], []))
+        == "Aarav [MEMORY]"
+    )
 
 
 def test_no_evidence():
-    q = "Can I book a flight?"
-    assert mock_llm(q, retrieve_policy(q)) == mock_llm(q, []) == INSUFFICIENT
-    assert (
-        mock_llm("refund?", [{"policy_id": "P02", "score": 1, "text": "made up"}])
-        == INSUFFICIENT
-    )
+    assert mock_llm(build_prompt("?", [], ["old turn"])) == INSUFFICIENT
+    for q in OUTSIDE:
+        assert answer(q) == INSUFFICIENT
