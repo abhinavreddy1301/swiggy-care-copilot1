@@ -23,6 +23,7 @@ def test_classify():
 
 def test_corpus():
     import math
+
     from src.data import read_tickets
 
     assert read_tickets().ticket_text.map(clean_text).str.fullmatch("[a-z ]+").all()

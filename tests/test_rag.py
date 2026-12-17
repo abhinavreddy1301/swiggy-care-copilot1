@@ -1,5 +1,5 @@
-from src.llm import INSUFFICIENT, build_prompt, mock_llm, answer
-from src.rag import index, retrieve, cosine_sim
+from src.llm import INSUFFICIENT, answer, build_prompt, mock_llm
+from src.rag import cosine_sim, index, retrieve
 from src.retrieval_eval import OUTSIDE
 
 

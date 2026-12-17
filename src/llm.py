@@ -2,6 +2,7 @@
 
 import json
 import re
+
 from src.data import ROOT
 from src.rag import retrieve
 

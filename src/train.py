@@ -3,28 +3,27 @@
 from datetime import date
 
 import joblib
-import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     confusion_matrix,
+    f1_score,
     precision_score,
     recall_score,
-    f1_score,
     roc_auc_score,
 )
 from sklearn.model_selection import (
-    train_test_split,
-    StratifiedKFold,
-    cross_val_score,
     GridSearchCV,
     RandomizedSearchCV,
+    StratifiedKFold,
+    cross_val_score,
+    train_test_split,
 )
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
+
 from src.data import CLEAN, DOC, MODELS, SEED
 from src.diagnostics import diagnostics
 
@@ -64,15 +63,15 @@ def split():
 def metrics(y, p, t=0.5):
     flag = p >= t
     tn, fp, fn, tp = confusion_matrix(y, flag, labels=[0, 1]).ravel()
-    return dict(
-        TN=tn,
-        FP=fp,
-        FN=fn,
-        TP=tp,
-        precision=precision_score(y, flag, zero_division=0),
-        recall=recall_score(y, flag, zero_division=0),
-        F1=f1_score(y, flag, zero_division=0),
-    )
+    return {
+        "TN": tn,
+        "FP": fp,
+        "FN": fn,
+        "TP": tp,
+        "precision": precision_score(y, flag, zero_division=0),
+        "recall": recall_score(y, flag, zero_division=0),
+        "F1": f1_score(y, flag, zero_division=0),
+    }
 
 
 def logistic(l1=0):

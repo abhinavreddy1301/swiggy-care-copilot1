@@ -1,6 +1,6 @@
 from src.agent import run_agent
+from src.examples import actions, scenarios, script
 from src.memory import Memory
-from src.examples import script, scenarios, actions
 
 
 def test_context():

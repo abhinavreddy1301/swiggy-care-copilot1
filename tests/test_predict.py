@@ -1,9 +1,10 @@
 import numpy as np
 import pandas as pd
 import pytest
+
 from src.data import CLEAN, MODELS
-from src.predict import predict_one, predict_batch, load_model, RISK_THRESHOLD
-from src.train import split, design
+from src.predict import RISK_THRESHOLD, load_model, predict_batch, predict_one
+from src.train import design, split
 
 
 def test_prediction(tmp_path):

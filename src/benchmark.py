@@ -8,8 +8,9 @@ from time import perf_counter
 import httpx
 import numpy as np
 import pandas as pd
+
 from src.data import CLEAN, DOC
-from src.predict import predict_one, predict_batch
+from src.predict import predict_batch, predict_one
 
 
 def log():

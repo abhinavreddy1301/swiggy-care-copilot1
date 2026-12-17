@@ -2,6 +2,7 @@
 
 import re
 from threading import RLock
+
 from src.encoder import embed
 from src.rag import cosine_sim
 
@@ -16,8 +17,8 @@ class Memory:
         self.lock = RLock()
 
     def update_facts(self, text, order_id=None):
-        name = re.search(r"\b(?:i am|my name is)\s+([a-z'-]+)", text, re.I)
-        city = re.search(r"\bfrom\s+([a-z'-]+)", text, re.I)
+        name = re.search(r"\b(?:i am|my name is)\s+([a-z'-]+)", text, re.IGNORECASE)
+        city = re.search(r"\bfrom\s+([a-z'-]+)", text, re.IGNORECASE)
         if name:
             self.key_facts["name"] = name[1].title()
         if city and city[1].lower() not in {"my", "the", "a"}:

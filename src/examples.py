@@ -1,9 +1,10 @@
 """Generate the scripted transcript and verify fresh-session examples."""
 
 import pandas as pd
+
 from src.agent import run_agent
-from src.memory import Memory
 from src.data import DOC, ROOT
+from src.memory import Memory
 
 
 def script(name):

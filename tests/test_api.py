@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+
 from app import app
 from src.data import CLEAN
 

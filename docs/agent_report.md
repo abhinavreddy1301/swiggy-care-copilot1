@@ -53,11 +53,11 @@ truncated buffer. Turn 12 uses the vector match to turn 6.
 
 ## Refusals
 
-| input       | actions   | reply                                          |
-|:------------|:----------|:-----------------------------------------------|
-| 'ORD00026'  | []        | Please supply one valid ID like ORD000123.     |
-| '   '       | []        | Please send a message of 1 to 5000 characters. |
-| 'ORD999999' | []        | Please include readable words.                 |
+| input       | actions               | reply                                              |
+|:------------|:----------------------|:---------------------------------------------------|
+| 'ORD00026'  | []                    | Please supply one valid ID like ORD000123.         |
+| '   '       | []                    | Please send a message of 1 to 5000 characters.     |
+| 'ORD999999' | ['get_order_details'] | Sorry, order not found. Please check the order ID. |
 
 ## Single agent or several
 

@@ -4,7 +4,7 @@ import json
 import re
 
 from src import tools
-from src.llm import build_prompt, mock_llm, MIN_SCORE
+from src.llm import MIN_SCORE, build_prompt, mock_llm
 from src.memory import Memory
 from src.text import classify_ticket
 

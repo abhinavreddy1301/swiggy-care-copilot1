@@ -1,10 +1,11 @@
 """Local handbook index with original section spans and exact cosine search."""
 
-from functools import cache
 import json
 import re
+from functools import cache
 
 import numpy as np
+
 from src.data import CLEAN, RAW
 from src.encoder import embed
 
@@ -17,15 +18,15 @@ def section_chunks(text):
     for i, h in enumerate(headers):
         end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
         chunks.append(
-            dict(
-                chunk_id=h[1],
-                policy_id=h[1],
-                title=h[2],
-                text=text[h.start() : end].strip(),
-                start=h.start(),
-                end=end,
-                policies=[h[1]],
-            )
+            {
+                "chunk_id": h[1],
+                "policy_id": h[1],
+                "title": h[2],
+                "text": text[h.start() : end].strip(),
+                "start": h.start(),
+                "end": end,
+                "policies": [h[1]],
+            }
         )
     return chunks
 
@@ -33,15 +34,15 @@ def section_chunks(text):
 def fixed_chunks(text):
     sections = section_chunks(text)
     return [
-        dict(
-            chunk_id=f"F{i // 200 + 1:02}",
-            text=text[i : i + 200],
-            policies=[
+        {
+            "chunk_id": f"F{i // 200 + 1:02}",
+            "text": text[i : i + 200],
+            "policies": [
                 s["policy_id"]
                 for s in sections
                 if s["start"] < i + 200 and s["end"] > i
             ],
-        )
+        }
         for i in range(0, len(text), 200)
     ]
 

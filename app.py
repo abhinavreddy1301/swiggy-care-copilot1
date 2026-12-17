@@ -1,17 +1,17 @@
 """Local academic API. Startup fails fast if a required artifact is missing."""
 
 from contextlib import asynccontextmanager
-from typing import Literal
 from datetime import date
+from typing import Literal
 
 from fastapi import HTTPException
 from fastapi_offline import FastAPIOffline
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.agent import run_agent
-from src.memory import Memory
 from src.encoder import encoder
-from src.predict import predict_one, load_model, RISK_THRESHOLD, assignments
+from src.memory import Memory
+from src.predict import RISK_THRESHOLD, assignments, load_model, predict_one
 from src.rag import index
 from src.text import classify_ticket, ticket_model
 from src.tools import orders

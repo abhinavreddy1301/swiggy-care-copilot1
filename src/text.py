@@ -17,7 +17,7 @@ from src.data import DOC, read_tickets
 
 def clean_text(s):
     if not isinstance(s, str):
-        raise ValueError("Expected ticket text")
+        raise TypeError("Expected ticket text")
     s = re.sub(r"https?://\S+|www\.\S+|(?:order\s*)?#?ord\d+|[@#]\w+", " ", s.lower())
     return " ".join(re.findall("[a-z]+", s))
 
@@ -68,7 +68,7 @@ def overview(data):
 
 {data.category.value_counts().to_frame("tickets").to_markdown()}
 
-{examples.head().to_markdown(index=False)}
+{examples[~examples.original.str.contains("http")].head().to_markdown(index=False)}
 
 Lowercase, strip URLs, handles, tags and order references, then keep alphabetic tokens.
 Remove sklearn English stop words before Snowball stemming. Short stems merge
@@ -212,9 +212,9 @@ MLP training macro-F1 {train_f1:.6f} versus test {comparison.loc["macro", "MLP"]
 
 Route with {best} for highest macro-F1, preferring cheaper TF-IDF on ties.
 This required choice uses test scores and can overstate future performance.
-Distinct errors in descending classifier performance order follow.
+Distinct errors without embedded URLs follow, starting with the stronger classifier.
 
-{error_table.rename_axis("ticket").to_markdown()}
+{error_table[~error_table.index.str.contains("http")].rename_axis("ticket").to_markdown()}
 """
     (DOC / "text_report.md").write_text(report, encoding="utf8")
     print(comparison, len(errors))

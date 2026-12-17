@@ -1,12 +1,14 @@
 """Reproduce the assignment's labelled retrieval and refusal checks."""
 
 import re
+
 import pandas as pd
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from sklearn.metrics.pairwise import cosine_similarity
-from src.data import ROOT, RAW, CLEAN, DOC
-from src.llm import answer, MIN_SCORE, INSUFFICIENT
-from src.rag import fixed_chunks, encode, rank, index, retrieve, cosine_sim
+
+from src.data import CLEAN, DOC, RAW, ROOT
+from src.llm import INSUFFICIENT, MIN_SCORE, answer
+from src.rag import cosine_sim, encode, fixed_chunks, index, rank, retrieve
 
 OUTSIDE = [
     "What is the capital of Australia?",
@@ -49,10 +51,11 @@ def evaluate():
     rows = []
     checks = []
     for i, (q, expected) in enumerate(qs):
+        terms = words(q)
         results = [
             retrieve(q),
             retrieve(q, store=fixed),
-            rank(sections, lambda c: len(words(q) & words(c["text"])), 3),
+            rank(sections, lambda c, terms=terms: len(terms & words(c["text"])), 3),
         ]
         row = [q, expected]
         for method, hits in zip(counts, results):
@@ -106,7 +109,7 @@ F08 misses Gold because payment wording attracts the search to cash rules.
 The unresolved issue lacks an explicit escalation cue and is mistaken for an item complaint.
 Fixed slice coverage (overlap IDs) follows.
 
-{pd.DataFrame([[c["chunk_id"],", ".join(c["policies"])] for c in fixed],columns=["slice","policies"]).to_markdown(index=False)}
+{pd.DataFrame([[c["chunk_id"], ", ".join(c["policies"])] for c in fixed], columns=["slice", "policies"]).to_markdown(index=False)}
 
 {pd.DataFrame(rows, columns=["query", "gold", "section", "fixed", "keyword", "wording gap"]).to_markdown(index=False)}
 

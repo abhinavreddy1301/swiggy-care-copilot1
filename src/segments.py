@@ -4,8 +4,9 @@ import joblib
 import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
-from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
 from src.data import CLEAN, MODELS, SEED
 
 PROFILE = ["orders_last_90d", "avg_order_value_inr", "customer_tenure_days"]
