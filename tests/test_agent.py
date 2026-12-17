@@ -1,38 +1,40 @@
-import pytest
-
-from src import memory
-from src.agent import chat
-
-
-@pytest.fixture(autouse=True)
-def isolate(tmp_path, monkeypatch):
-    monkeypatch.setattr(memory, "DB", tmp_path / "test.sqlite3")
+from src.agent import run_agent
+from src.memory import Memory
+from src.examples import script, scenarios, actions
 
 
 def test_context():
-    assert memory.history("new") == []
-    assert chat("a", "How long does a card refund take?")["citations"] == ["P02"]
-    assert chat("a", "What about UPI?")["citations"] == ["P02"]
-    assert len(memory.history("a")) == 2 and not memory.history("b")
-    chat("b", "My app keeps crashing.")
-    memory.clear("a")
-    assert memory.history("a") == [] and memory.history("b")[0]["categories"] == [
-        "app_or_account"
-    ]
+    session = Memory()
+    results = [run_agent(q, session) for q in script("dialogue.txt")]
+    assert all(row["buffer_tokens"] <= 150 for row in results)
+    assert "104 minutes" in results[2]["answer"] and "INR 100" in results[2]["answer"]
+    assert (
+        results[10]["dropped"]
+        and "Aarav" in results[10]["answer"]
+        and "ORD000266" in results[10]["answer"]
+    )
+    assert results[11]["recalled"][0]["turn"] == 6
+    assert (
+        "Turn 6" in results[11]["answer"] and "mobile number" in results[11]["answer"]
+    )
+    assert len(session.vector_memory) == 12
 
 
 def test_combined():
-    x = chat(
-        "a",
-        "Is order ORD000123 likely to get a refund? My food arrived 50 minutes late and one item is missing from my order.",
+    r = run_agent("Is ORD000266 likely to get a refund?", Memory())
+    assert actions(r) == [
+        "get_order_details",
+        "check_delay_compensation",
+        "predict_refund_risk",
+    ]
+    assert all(
+        set(t) == {"thought", "action", "action_input", "observation"}
+        for t in r["trace"]
     )
-    assert set(x["detected_intent"]) == {"refund_risk", "ticket", "policy"}
-    assert x["citations"] == ["P01", "P03"]
-    assert chat("a", "Predict risk again")["tool_results"][0]["order_id"] == "ORD000123"
+    assert scenarios().matches.all()
 
 
 def test_bad_id():
-    with pytest.raises(LookupError):
-        chat("a", "refund risk ORD999999")
-    with pytest.raises(ValueError):
-        chat("a", "refund risk ORD13")
+    for message in (" ", "Where is ORD00026?"):
+        assert run_agent(message, Memory())["trace"] == []
+    assert actions(run_agent("Where is ORD999999?", Memory())) == ["get_order_details"]
