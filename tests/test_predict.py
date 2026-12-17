@@ -1,21 +1,30 @@
+import numpy as np
 import pandas as pd
 import pytest
+from src.data import CLEAN, MODELS
+from src.predict import predict_one, predict_batch, load_model, RISK_THRESHOLD
+from src.train import split, design
 
-from src.data import CLEAN
-from src.predict import predict_refund_risk
-from src.train import split
 
-
-def test_prediction():
-    orders = pd.read_csv(CLEAN / "orders.csv")
-    a, b = split(orders, 5)
-    assert set(a.customer_id).isdisjoint(b.customer_id)
-    rows = orders.head(3).to_dict("records")
-    batch = predict_refund_risk(rows)
-    assert len(batch) == 3 and batch[0] == predict_refund_risk(rows[0])
-    assert all(
-        0 <= r["probability"] <= 1 and r["prediction"] == (r["risk"] == "High")
-        for r in batch
+def test_prediction(tmp_path):
+    path = CLEAN / "orders_clean.csv"
+    orders = pd.read_csv(path).drop(columns="refund_requested")
+    train, test = split()
+    assert (len(train), len(test), test.refund_requested.sum()) == (3200, 800, 85)
+    assert load_model("v1") and load_model("v2")
+    output = tmp_path / "scored.csv"
+    batch = predict_batch(path, output)
+    single = [predict_one(row) for row in orders.head(20).to_dict("records")]
+    np.testing.assert_allclose(batch[:20], single, atol=1e-9, rtol=0)
+    np.testing.assert_allclose(
+        batch[test.index],
+        load_model().predict_proba(design(test))[:, 1],
+        atol=1e-9,
+        rtol=0,
     )
+    result = pd.read_csv(output)
+    np.testing.assert_allclose(result.probability, batch, atol=1e-6, rtol=0)
+    assert (result.flag == (batch >= RISK_THRESHOLD)).all()
+    assert RISK_THRESHOLD == pd.read_csv(MODELS / "costs.csv", index_col=0).INR.idxmin()
     with pytest.raises(ValueError):
-        predict_refund_risk(rows, medium=0.9, high=0.3)
+        predict_one(dict(orders.iloc[0], customer_id="unknown"))
