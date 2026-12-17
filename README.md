@@ -1,24 +1,18 @@
 # Swiggy Care Copilot
-Predict refund risk, triage tickets and answer from policy.
 
-An academic prototype using only synthetic Swiggy-style data. It is unaffiliated
-with Swiggy and has no connection to its internal systems. It cannot issue a
-refund, modify an order or see the status of a real account.
+## Overview
 
-## What it solves
+This local academic prototype helps a care team identify likely refund requests at
+delivery, classify support tickets and quote a synthetic handbook with source IDs.
+The router can check delay credits, report risk and recall a conversation. It
+cannot approve payments, issue refunds or access Swiggy. All data is synthetic.
+There is no affiliation with Swiggy.
 
-Support staff face three different questions. Which delivered orders might lead
-to a refund request? What is a customer complaining about? What does the
-handbook actually say? This project keeps those answers distinct and presents
-them together through one local FastAPI application.
+## Setup
 
-## Quick start on Windows
-
-Use 64-bit Python 3.12 and PowerShell at the repository root. Use a short
-checkout path on Windows to avoid path length limits. The first installation
-requires Internet access for PyPI and the PyTorch CPU wheel index. The pinned
-gt-all-minilm-l6-v2 distribution bundles the MiniLM weights and tokenizer.
-Model inference and Swagger assets work offline. No API keys are needed.
+Use a short checkout path and 64-bit Python 3.12. From the repository root
+in Windows PowerShell, run the following commands. On Linux x86-64, substitute
+`python3.12 -m venv .venv` and `source .venv/bin/activate` for the first two lines.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -26,115 +20,152 @@ py -3.12 -m venv .venv
 python -m pip install -r requirements.txt
 python -m pip check
 python -m pytest -q
-uvicorn app:app --reload
+python -m uvicorn app:app --host 127.0.0.1 --port 8765
 ```
 
-If activation is restricted, replace python with .\.venv\Scripts\python.exe
-and use its -m uvicorn option. On Linux x86-64 use Python 3.12 to create
-the environment and run `source .venv/bin/activate` instead.
-Open Swagger at `http://127.0.0.1:8000/docs`. Wait for application startup
-to finish. Stop with Ctrl+C. Keep this unauthenticated prototype local.
+The first install downloads CPU packages and a pinned wheel containing
+sentence-transformers/all-MiniLM-L6-v2. Inference and Swagger assets work
+offline without keys. Only load trusted model artifacts. Keep one local server
+process. Open Swagger by entering `127.0.0.1:8765/docs` in your browser.
+Use **Try it out**, paste a request, then **Execute**. Stop with Ctrl+C.
 
-## Architecture and six parts
-
-FastAPI validates JSON with Pydantic. The chat router calls the same underlying
-functions as the standalone endpoints. The MiniLM encoder is shared between
-classification and search. Startup loads both classifiers, order lookup and
-policy vectors once per process.
-
-| Part | Implementation | Output and evidence |
+| Route | Request | Result |
 |---|---|---|
-| A · Prepare | src/generate_data.py, data.py and features.py | data/raw, data/processed, [audit](docs/data_audit.md), [EDA](docs/eda_findings.md) |
-| B · Score | src/segments.py, train.py and predict.py | KMeans customer profiles, [registry](models/model_registry.md), [model comparison](docs/modelling_report.md) |
-| C · Triage | src/text.py and encoder.py | [Six-class evaluation](docs/text_report.md) |
-| D · Retrieve | src/rag.py, llm.py and prompts/system_prompt.md | [Policy quotations](docs/rag_report.md) |
-| E · Coordinate | src/tools.py, memory.py, agent.py and examples.py | [Recorded conversation](docs/agent_report.md) |
-| F · Serve | app.py and tests/ | [Recorded API checks](docs/api_log.md) |
+| GET /health | None | Status, v2 and loaded record counts |
+| POST /predict-risk | One cleaned order including customer_id, excluding refund_requested | Probability, threshold and flag |
+| POST /triage | {"ticket_text":"My app keeps crashing."} | Category and confidence |
+| POST /ask | {"session_id":"demo","message":"My order ORD000266 was very late."} | Cited answer and tool trace |
 
-The implementation uses pandas and NumPy for preparation, scikit-learn and
-XGBoost for modelling, PyTorch and Sentence Transformers on CPU, and SQLite
-for memory. notebooks/ is available for exploration. All required steps run
-as scripts. requirements.txt pins direct dependencies. Only load trusted joblib files.
+Send `{"session_id":"demo","message":"Will I get any compensation for it?"}`
+to /ask next. The stored order has a 104-minute delay and qualifies for INR 100
+under P01. See docs/api_log.md for complete JSON, validation errors and timings.
+Use synthetic inputs only. A restart clears all in-process sessions.
 
-## Reproduce the analysis
+## How to reproduce
 
-The repository includes the data and trained artifacts. To rebuild, stop the
-server and run these commands from the root in a fresh copy. The supplied
-generator rewrites the three synthetic raw files using seed 2604. Skip the
-first command to preserve existing raw data. Downstream modules only read it.
-Run the commands in order and restart the server after rebuilding.
+The committed outputs support the quick start. For a full rebuild, use a fresh
+copy, install the dependencies above and run these commands in order from the
+root. The first command recreates raw inputs with the unchanged generator
+(seed 2604). Skip it to keep existing raw files. Training and splits use seed 42.
+Stop any previous instance before reloading artifacts.
 
 ```powershell
 python src/generate_data.py
 python -m src.data
+python -m src.eda
+python -m src.features
+python -m src.segments
 python -m src.train
 python -m src.text
-python -m src.llm
+python -m src.rag
+python -m src.retrieval_eval
 python -m src.examples
-python -m tests.test_api
 python -m pytest -q
+python -m uvicorn app:app --host 127.0.0.1 --port 8765
 ```
 
-## API reference
+With the fresh server running, activate the same environment in a second
+terminal and run `python -m src.benchmark`. This writes real HTTP and batch
+measurements. Timing and training date vary. Small floating-point differences
+are possible across platforms. When changing data, review the cost table
+against RISK_THRESHOLD in src/predict.py and refresh the summary below.
 
-| Method | Route | Input and result |
+## Repository layout
+
+| Part | Reusable code | Evidence |
 |---|---|---|
-| GET | / | Project and route list |
-| GET | /health | Startup status, model flags and counts |
-| POST | /predict-refund | Delivery features → probability, band, prediction and signed log-odds contributions |
-| POST | /classify-ticket | ticket_text → ranked labels and confidence |
-| POST | /retrieve-policy | question and optional k (1–12) → ranked sections and cosine scores |
-| POST | /chat | session_id and message → intents, tool results, response and citations |
+| A | src/generate_data.py, data.py, eda.py, features.py | data/raw and data/processed, docs/data_audit.md and docs/eda_findings.md |
+| B | src/segments.py, train.py, diagnostics.py, predict.py | models/model_registry.md, evaluation.csv, costs.csv, fairness.csv, importance.csv and docs/modelling_report.md |
+| C | src/text.py and encoder.py | models/ticket_tfidf_v1.pkl, ticket_mlp_v1.pt, ticket_scores.csv and docs/text_report.md |
+| D | src/rag.py, llm.py, retrieval_eval.py, queries.tsv and prompts/system_prompt.md | data/processed/policies.json, retrieval_scores.csv and docs/rag_report.md |
+| E | src/tools.py, memory.py, agent.py, examples.py, dialogue.txt and scenarios.txt | docs/agent_report.md |
+| F | app.py, src/benchmark.py and tests/ | docs/api_log.md and this model card |
 
-Try these requests in a second PowerShell window while the server runs.
+The notebooks directory is optional. All analysis runs from Python modules.
 
-```powershell
-$base = 'http://127.0.0.1:8000'
-Invoke-RestMethod "$base/health"
-Invoke-RestMethod "$base/chat" -Method Post -ContentType application/json -Body '{"session_id":"demo","message":"Is order ORD000123 likely to get a refund?"}'
-Invoke-RestMethod "$base/classify-ticket" -Method Post -ContentType application/json -Body '{"ticket_text":"My app keeps crashing."}'
-Invoke-RestMethod "$base/retrieve-policy" -Method Post -ContentType application/json -Body '{"question":"How long does a card refund take?","k":1}'
-$order = @{
-  actual_delivery_min=75
-  promised_eta_min=30
-  order_hour=20
-  weather='Rain'
-  membership_level='Gold'
-  payment_mode='UPI'
-  city_tier='Metro'
-  orders_last_90d=14
-  customer_tenure_days=450
-  order_value_inr=400
-  avg_order_value_inr=325
-  delivery_distance_km=3.2
-  restaurant_rating=4.2
-  items_count=3
-}
-Invoke-RestMethod "$base/predict-refund" -Method Post -ContentType application/json -Body ($order | ConvertTo-Json)
-```
+## Versions used
 
-For batch scoring pass a list of dictionaries to
-`src.predict.predict_refund_risk`. Medium starts at 0.09 and High at 0.18.
-Use keyword arguments medium and high to change these cutoffs.
-Positive contributions raise predicted log odds relative to the intercept.
-Only the four largest absolute contributions are shown. They are associations.
+Verified with Python 3.12.14 on Linux x86-64, NumPy 2.3.5, pandas 2.2.3,
+scikit-learn 1.8.0, XGBoost 3.1.2, PyTorch 2.8.0 CPU, sentence-transformers
+5.1.2, FastAPI 0.121.3 and Uvicorn 0.38.0. See requirements.txt for all
+direct pins. Raw orders measured 4,080 × 21, including 80 duplicates.
+The 4,000 unique orders cover 1,048 customers and 427 requests. There are
+900 tickets and 12 handbook policies.
 
-## Reading the results
+## Results summary
 
-- After duplicate removal, 427 of 4,000 orders had refund requests. No customer
-  crosses the training, validation and test boundaries. Validation F1 selected
-  logistic regression. Of 802 test orders it flagged 132, including 44 of 86
-  actual requests. ROC-AUC was 0.7620. Use human review given the false alarms
-  and missed requests. Delivery time must already be known.
-- Ticket evaluation holds out 12 primary templates across six labels. Character
-  TF-IDF plus MiniLM reached 79.40% accuracy on 233 tickets. This exploratory
-  split informed model design. The saved model was refitted on all 900 tickets.
-  Scores are uncalibrated. Synthetic templates cover limited English phrasing.
-- Retrieval always returns nearest neighbors. The mock assistant checks topic,
-  similarity and source text before quoting a section. Weak evidence can lead
-  to abstention. Related but incomplete rules can still be selected.
-- Use synthetic messages only. The local care.sqlite3 file persists between
-  restarts. Session IDs separate conversations but provide no access control.
-  Inspect or clear one with `src.memory.history("demo")` or
-  `src.memory.clear("demo")`. Invalid payloads return 422 and unknown
-  well-formed order IDs return 404.
+| Evaluation | Metric | Result |
+|---|---|---|
+| B · Logistic regression v2 | Five-fold training ROC AUC, mean ± SD | 0.770985 ± 0.023440 |
+| B · Logistic regression v2 | Test ROC AUC | 0.795886 |
+| B · Logistic regression v2 at 0.50 | Precision / recall / F1 | 0.904762 / 0.223529 / 0.358491 |
+| B · Serving at 0.20 | Precision / recall / F1 / test cost | 0.36458 / 0.41176 / 0.38674 / INR 6,915 |
+| C · TF-IDF logistic regression | Macro-F1 | 0.926619 |
+| C · MiniLM + PyTorch MLP | Macro-F1 | 0.966315 |
+| D · Section vectors | Hit@1 / hit@3 | 10/12 (83.33%) / 11/12 (91.67%) |
+| D · 200-character vectors | Hit@1 / hit@3 | 10/12 (83.33%) / 11/12 (91.67%) |
+| D · Keyword | Hit@1 / hit@3 | 5/12 (41.67%) / 8/12 (66.67%) |
+
+## Model card
+
+**Intended use.** Prioritize human follow-up on delivered synthetic orders
+with known customers. Actual delivery time is needed. The predicted event is
+a request, which cannot establish entitlement. Both v1 and v2 select logistic
+regression because the best untuned candidate also won across the tuned pool.
+At 0.20 the model flagged 35 of 85 requests and 61 other orders on test.
+See Results summary for metrics across the three tasks.
+
+**Fairness.** Test alert shares were 10.57% Metro and 17.47% Tier-2. Recall
+was 40.30% and 44.44% respectively. Precision was 40.30% and 27.59%.
+Alert share, precision and false positive rate gaps exceed the illustrative
+five-point tolerance. Only 18 Tier-2 orders were positive. Investigate calibration
+and validate on larger groups before use.
+
+**Limitations.** Cleaning and unsupervised clustering use the complete dataset.
+Customers can recur across splits. Threshold cost and classifier routing use
+the mandated test comparisons, so independent validation is needed. Template
+reuse can inflate F1. Section retrieval missed the top policy twice. The mock
+quotes the first source and cannot verify that the source answers the question.
+The local API has no login or session expiry. Session IDs are not access controls.
+
+**Human oversight.** High-risk orders must be reviewed by a person before
+any rejection. Route uncertain or conflicting evidence to a human. The tool
+only computes the handbook amount and never moves money.
+
+## Monitoring and retraining
+
+These are proposed review triggers for a future validated system. Each trigger
+starts a retraining experiment after confirming data quality. Require human
+approval, cross-validation and a fresh holdout before replacing any model.
+
+| Weekly signal | Trigger | Response |
+|---|---|---|
+| Refund rate | Absolute shift over 3 percentage points from 10.675% for two weeks | Refresh risk labels and refit |
+| Delivery delays | Median shifts by over 5 minutes from the training median for two weeks | Audit ETA timestamps and retrain risk pipeline |
+| Ticket mix | Any category shifts over 10 percentage points from its training share | Relabel recent tickets and retrain both classifiers |
+| Tier recall gap | Above 5 percentage points with at least 100 positives per tier | Test reweighting and rerun fairness checks |
+
+Rebuild policy vectors and check P01 tool thresholds whenever the handbook changes.
+
+## Versioning
+
+This submission includes every required dataset and model in Git alongside
+source, prompts, fixtures, tests, dependency pins and Markdown. At larger scale,
+keep code, metadata, manifests and checksums in Git and version immutable raw
+and derived data, vector indexes and binary models with DVC. Link each run to
+the data hash, code commit, split seed, environment, threshold and fitted scaler.
+Code alone cannot recover changed labels, customer assignments or the training
+distribution behind an earlier model.
+
+## Responsible AI checklist
+
+| Check | Status | Evidence or limitation |
+|---|---|---|
+| Data representativeness | Not met | Simulation only. No real-world population validation. |
+| Missing data and outliers handled | Met | docs/data_audit.md records imputations and 410 IQR flags. |
+| Bias evaluated on all groups | Not met | Both required city tiers evaluated in docs/modelling_report.md. Other groups and intersections remain untested. |
+| Stability under cross-validation | Met | Five-fold means, deviations and training gaps in docs/modelling_report.md. |
+| Explainability | Met | Forest importance and logistic regularization in docs/modelling_report.md, tool traces in docs/api_log.md. |
+| Privacy | Met for synthetic use | Local synthetic data only, session separation in tests/test_api.py. Never enter personal data. |
+| Human oversight for high-risk decisions | Met | Model card review rule and read-only src/tools.py. |
+| Continuous monitoring | Not met | Triggers are documented above. No live monitoring is deployed. |
