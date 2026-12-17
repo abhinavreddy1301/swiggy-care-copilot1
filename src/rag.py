@@ -1,33 +1,95 @@
-"""Exact cosine search across the small handbook."""
+"""Local handbook index with original section spans and exact cosine search."""
 
-import re
 from functools import cache
+import json
+import re
 
-from src.data import RAW
+import numpy as np
+from src.data import CLEAN, RAW
 from src.encoder import embed
+
+STORE = CLEAN / "policies.json"
+
+
+def section_chunks(text):
+    headers = list(re.finditer(r"^## (P\d+) - (.+)$", text, re.MULTILINE))
+    chunks = []
+    for i, h in enumerate(headers):
+        end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
+        chunks.append(
+            dict(
+                chunk_id=h[1],
+                policy_id=h[1],
+                title=h[2],
+                text=text[h.start() : end].strip(),
+                start=h.start(),
+                end=end,
+                policies=[h[1]],
+            )
+        )
+    return chunks
+
+
+def fixed_chunks(text):
+    sections = section_chunks(text)
+    return [
+        dict(
+            chunk_id=f"F{i // 200 + 1:02}",
+            text=text[i : i + 200],
+            policies=[
+                s["policy_id"]
+                for s in sections
+                if s["start"] < i + 200 and s["end"] > i
+            ],
+        )
+        for i in range(0, len(text), 200)
+    ]
+
+
+def cosine_sim(a, b):
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    denominator = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(np.dot(a, b) / denominator) if denominator else 0.0
+
+
+def encode(chunks):
+    matrix = embed([c["text"] for c in chunks])
+    assert matrix.shape == (len(chunks), 384)
+    return [{**c, "vector": v.tolist()} for c, v in zip(chunks, matrix)]
+
+
+def build_store():
+    chunks = encode(section_chunks((RAW / "policies.md").read_text(encoding="utf8")))
+    assert len(chunks) == 12
+    STORE.write_text(json.dumps(chunks, ensure_ascii=False), encoding="utf8")
+    index.cache_clear()
 
 
 @cache
 def index():
-    handbook = (RAW / "policies.md").read_text(encoding="utf8")
-    chunks = []
-    for section in re.split(r"^## ", handbook, flags=re.MULTILINE)[1:]:
-        header, text = section.strip().split("\n", 1)
-        pid, title = header.split(" - ", 1)
-        if not re.fullmatch(r"P\d+", pid) or not text.strip():
-            raise ValueError("Invalid policy heading or body")
-        chunks.append({"policy_id": pid, "title": title, "text": text.strip()})
-    if not chunks or len({c["policy_id"] for c in chunks}) != len(chunks):
-        raise ValueError("Missing or duplicate handbook sections")
-    return chunks, embed([c["title"] + ". " + c["text"] for c in chunks])
+    return json.loads(STORE.read_text(encoding="utf8"))
 
 
-def retrieve_policy(question, k=3):
-    if not isinstance(question, str) or not question.strip() or not 1 <= k <= 12:
-        raise ValueError("Supply a question and k between 1 and 12")
-    chunks, vectors = index()
-    scores = vectors @ embed([question.strip()])[0]
-    return [
-        {**chunks[i], "score": round(float(scores[i]), 6)}
-        for i in scores.argsort()[::-1][:k]
+def rank(store, score, k):
+    if k < 1:
+        raise ValueError("k must be positive")
+    rows = [
+        {**{key: v for key, v in c.items() if key != "vector"}, "score": score(c)}
+        for c in store
     ]
+    return sorted(rows, key=lambda row: row["score"], reverse=True)[:k]
+
+
+def retrieve(query, k=3, store=None):
+    if not query.strip():
+        raise ValueError("Provide a question")
+    vector = embed([query])[0]
+    return rank(
+        index() if store is None else store,
+        lambda c: cosine_sim(vector, c["vector"]),
+        k,
+    )
+
+
+if __name__ == "__main__":
+    build_store()
