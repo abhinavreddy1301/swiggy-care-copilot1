@@ -4,15 +4,24 @@ import math
 import re
 from functools import cache
 
+import joblib
+import numpy as np
 import pandas as pd
 import snowballstemmer
+import torch
 from sklearn.feature_extraction.text import (
     ENGLISH_STOP_WORDS,
     CountVectorizer,
     TfidfVectorizer,
 )
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import confusion_matrix, f1_score, precision_recall_fscore_support
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from torch import nn
 
-from src.data import DOC, read_tickets
+from src.data import DOC, LABELS, MODELS, SEED, read_tickets
+from src.encoder import embed
 
 
 def clean_text(s):
@@ -88,19 +97,6 @@ Product = {scores["refund"]:.8f}. This manual definition uses no smoothing or L2
 
 {pd.Series(scores, name="manual score").nlargest(5).to_frame().to_markdown(floatfmt=".8f")}
 """
-
-
-import joblib
-import numpy as np
-import torch
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import confusion_matrix, f1_score, precision_recall_fscore_support
-from sklearn.model_selection import train_test_split
-from sklearn.pipeline import make_pipeline
-from torch import nn
-
-from src.data import LABELS, MODELS, SEED
-from src.encoder import embed
 
 
 def network():

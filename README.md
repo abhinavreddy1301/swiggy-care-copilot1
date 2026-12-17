@@ -19,7 +19,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip check
-python -m pytest -q
+python -m pytest -v
 python -m uvicorn app:app --host 127.0.0.1 --port 8765
 ```
 
@@ -60,12 +60,12 @@ python -m src.text
 python -m src.rag
 python -m src.retrieval_eval
 python -m src.examples
-python -m pytest -q
+python -m pytest -v
 python -m uvicorn app:app --host 127.0.0.1 --port 8765
 ```
 
 With the fresh server running, activate the same environment in a second
-terminal and run `python -m src.benchmark`. This writes real HTTP and batch
+terminal and run `python -m src.benchmark`. Record the pytest result lines in docs/test_results.md. The benchmark writes real HTTP and batch
 measurements. Timing and training date vary. Small floating-point differences
 are possible across platforms. When changing data, review the cost table
 against RISK_THRESHOLD in src/predict.py and refresh the summary below.

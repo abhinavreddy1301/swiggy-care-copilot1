@@ -21,7 +21,7 @@ def scenarios():
     for i, q in enumerate(script("scenarios.txt")):
         r = run_agent(q, Memory())
         calls = actions(r)
-        amount = None
+        amount = "N/A"
         if i < 5:
             credit = r["trace"][1]["observation"]
             amount = credit["amount_inr"]
