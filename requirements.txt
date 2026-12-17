@@ -16,3 +16,4 @@ httpx==0.28.1
 pytest==9.0.1
 gt-all-minilm-l6-v2==0.1.0
 fastapi-offline==1.7.7
+snowballstemmer==3.0.1
