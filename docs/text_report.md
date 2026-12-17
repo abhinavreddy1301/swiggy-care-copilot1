@@ -43,3 +43,106 @@ Product = 0.38851647. This manual definition uses no smoothing or L2 normalizati
 | account    |     0.52254800 |
 | disappoint |     0.50794298 |
 | refund     |     0.38851647 |
+
+## Shared stratified split
+
+Seed 42. Fit TF-IDF on the 720 training tickets only, then logistic regression.
+The second classifier uses lightly cleaned texts with 384-dimensional frozen
+MiniLM vectors, Linear(384,32), ReLU, dropout 0.3 to discourage memorizing
+template features and Linear(32,6). Adam learning rate 0.003, full batch,
+integer targets with cross entropy on logits. Evaluation disables dropout and gradients.
+
+|   epoch |   training loss |
+|--------:|----------------:|
+|      10 |        1.628206 |
+|      20 |        1.331334 |
+|      30 |        1.003756 |
+|      40 |        0.717509 |
+|      50 |        0.506695 |
+|      60 |        0.372982 |
+|      70 |        0.277953 |
+|      80 |        0.236744 |
+|      90 |        0.195369 |
+|     100 |        0.177481 |
+
+## TF-IDF
+
+|                       |   precision |   recall |       F1 |   support |
+|:----------------------|------------:|---------:|---------:|----------:|
+| late_delivery         |    0.933333 | 0.933333 | 0.933333 | 30.000000 |
+| wrong_or_missing_item |    0.878788 | 0.966667 | 0.920635 | 30.000000 |
+| payment_failure       |    1.000000 | 0.933333 | 0.965517 | 30.000000 |
+| refund_status         |    0.937500 | 1.000000 | 0.967742 | 30.000000 |
+| food_quality          |    0.958333 | 0.766667 | 0.851852 | 30.000000 |
+| app_or_account        |    0.878788 | 0.966667 | 0.920635 | 30.000000 |
+
+Rows are true labels, columns predicted.
+
+|                       |   late_delivery |   wrong_or_missing_item |   payment_failure |   refund_status |   food_quality |   app_or_account |
+|:----------------------|----------------:|------------------------:|------------------:|----------------:|---------------:|-----------------:|
+| late_delivery         |              28 |                       0 |                 0 |               0 |              1 |                1 |
+| wrong_or_missing_item |               0 |                      29 |                 0 |               0 |              0 |                1 |
+| payment_failure       |               1 |                       0 |                28 |               0 |              0 |                1 |
+| refund_status         |               0 |                       0 |                 0 |              30 |              0 |                0 |
+| food_quality          |               1 |                       3 |                 0 |               2 |             23 |                1 |
+| app_or_account        |               0 |                       1 |                 0 |               0 |              0 |               29 |
+
+## MLP
+
+|                       |   precision |   recall |       F1 |   support |
+|:----------------------|------------:|---------:|---------:|----------:|
+| late_delivery         |    0.967742 | 1.000000 | 0.983607 | 30.000000 |
+| wrong_or_missing_item |    0.966667 | 0.966667 | 0.966667 | 30.000000 |
+| payment_failure       |    1.000000 | 1.000000 | 1.000000 | 30.000000 |
+| refund_status         |    0.966667 | 0.966667 | 0.966667 | 30.000000 |
+| food_quality          |    1.000000 | 0.866667 | 0.928571 | 30.000000 |
+| app_or_account        |    0.909091 | 1.000000 | 0.952381 | 30.000000 |
+
+Rows are true labels, columns predicted.
+
+|                       |   late_delivery |   wrong_or_missing_item |   payment_failure |   refund_status |   food_quality |   app_or_account |
+|:----------------------|----------------:|------------------------:|------------------:|----------------:|---------------:|-----------------:|
+| late_delivery         |              30 |                       0 |                 0 |               0 |              0 |                0 |
+| wrong_or_missing_item |               0 |                      29 |                 0 |               0 |              0 |                1 |
+| payment_failure       |               0 |                       0 |                30 |               0 |              0 |                0 |
+| refund_status         |               1 |                       0 |                 0 |              29 |              0 |                0 |
+| food_quality          |               0 |                       1 |                 0 |               1 |             26 |                2 |
+| app_or_account        |               0 |                       0 |                 0 |               0 |              0 |               30 |
+
+## F1 and errors
+
+|                       |   TF-IDF |      MLP |
+|:----------------------|---------:|---------:|
+| late_delivery         | 0.933333 | 0.983607 |
+| wrong_or_missing_item | 0.920635 | 0.966667 |
+| payment_failure       | 0.965517 | 1.000000 |
+| refund_status         | 0.967742 | 0.966667 |
+| food_quality          | 0.851852 | 0.928571 |
+| app_or_account        | 0.920635 | 0.952381 |
+| macro                 | 0.926619 | 0.966315 |
+
+Training loss moves from 1.62821 to 0.17748, indicating the network learns the training patterns.
+MLP training macro-F1 0.975003 versus test 0.966315 gives a gap of 0.008688, but repeated templates may conceal overfitting to wording.
+
+Route with MLP for highest macro-F1, preferring cheaper TF-IDF on ties.
+This required choice uses test scores and can overstate future performance.
+Distinct errors in descending classifier performance order follow.
+
+| ticket                                                                                                                                         | model   | true                  | prediction            | likely cause                     |
+|:-----------------------------------------------------------------------------------------------------------------------------------------------|:--------|:----------------------|:----------------------|:---------------------------------|
+| how many more days will the refund take to reflect, also why is my dinner so delayed, please help order #ORD003456                             | MLP     | refund_status         | late_delivery         | Secondary complaint may dominate |
+| My raita was not in the package at all, also unable to update my delivery address in the application, please help!!!                           | MLP     | wrong_or_missing_item | app_or_account        | Secondary complaint may dominate |
+| The food was cold and tasted stale when it arrived, also i was promised a refund but nothing has come back to my account, this is urgent!!!    | MLP     | food_quality          | refund_status         | Secondary complaint may dominate |
+| The fried rice was spilled everywhere and the packing was leaking, also the app keeps freezing on the payment page, this is urgent!!!          | MLP     | food_quality          | app_or_account        | Secondary complaint may dominate |
+| the masala dosa was burnt and inedible, also one item is missing from my bag, thanks https://help.example.com/t/2885                           | MLP     | food_quality          | wrong_or_missing_item | Secondary complaint may dominate |
+| The paneer tikka was spilled everywhere and the packing was leaking, also the app keeps freezing on the payment page, please help!!!           | MLP     | food_quality          | app_or_account        | Secondary complaint may dominate |
+| The wallet payment did not go through yet money is gone, also food still has not reached me after waiting so long!!!                           | TF-IDF  | payment_failure       | late_delivery         | Secondary complaint may dominate |
+| cannot log in, the otp never arrives on my phone, also they packed the wrong item and forgot the extra side, thanks                            | TF-IDF  | app_or_account        | wrong_or_missing_item | Secondary complaint may dominate |
+| THE FOOD WAS COLD AND TASTED STALE WHEN IT ARRIVED, ALSO RIDER KEEPS CIRCLING AND MY ORDER HAS NOT ARRIVED YET https://help.example.com/t/9313 | TF-IDF  | food_quality          | late_delivery         | Secondary complaint may dominate |
+| the food was cold and tasted stale when it arrived, also refund shows processed but I have not received it in my bank                          | TF-IDF  | food_quality          | refund_status         | Secondary complaint may dominate |
+| payment failed twice and the amount was still deducted, also my account got locked after a password reset attempt, kindly resolve              | TF-IDF  | payment_failure       | app_or_account        | Secondary complaint may dominate |
+| the masala dosa was spilled everywhere and the packing was leaking, also the item I paid for is missing in the delivery order #ORD001101       | TF-IDF  | food_quality          | wrong_or_missing_item | Secondary complaint may dominate |
+| THE COLD COFFEE WAS SPILLED EVERYWHERE AND THE PACKING WAS LEAKING, ALSO MY ITEM WAS NOT IN THE PACKAGE AT ALL                                 | TF-IDF  | food_quality          | wrong_or_missing_item | Secondary complaint may dominate |
+| order delayed by almost an hour, nobody is updating me, also the app keeps freezing on the payment page                                        | TF-IDF  | late_delivery         | app_or_account        | Secondary complaint may dominate |
+| rider keeps circling and my order has not arrived yet, also portion size was tiny and the taste was awful                                      | TF-IDF  | late_delivery         | food_quality          | Secondary complaint may dominate |
+| FOUND A HAIR IN MY BUTTER NAAN, THIS IS UNHYGIENIC, ALSO THE APP CRASHES EVERY TIME I OPEN THE CART                                            | TF-IDF  | food_quality          | app_or_account        | Secondary complaint may dominate |
