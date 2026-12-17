@@ -49,7 +49,10 @@ def _respond(message, session):
     try:
         category, confidence = classify_ticket(message)
     except ValueError:
-        return refuse("Please include readable words.")
+        if not ids:
+            return refuse("Please include readable words.")
+        # A bare ID survives validation even when normalization strips all words.
+        category, confidence = "unknown", 0.0
     perception = {
         "text": message,
         "order_id": ids[0] if ids else None,
