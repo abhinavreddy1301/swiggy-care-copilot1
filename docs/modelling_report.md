@@ -1,64 +1,85 @@
-# Refund request prediction at delivery
+# Refund risk at delivery
 
-Flag orders for review once actual delivery time is known. Identifiers, age, tickets
-and outcomes are excluded. Use lateness and fraction of promised time overdue,
-rain, city tier and evening peak (19–22) for delivery context. Include distance,
-rating, five-plus item baskets, payment, membership, frequency, tenure capped at
-400 days (synthetic plateau), log price and price relative to usual spend.
+## Customer segmentation
 
-## Customer segments
+Standardize three customer features for 1048 unique customers, seed 42.
+Join labels many-to-one by customer ID. Refund rate is computed over orders.
 
-Standardized frequency, typical spend and tenure distinguish the three simulated
-customer profiles. KMeans uses one row per training customer. These descriptive
-segments stay outside the classifier to avoid duplicating customer features.
+|   K |    inertia |   silhouette |
+|----:|-----------:|-------------:|
+|   2 | 1473.63382 |      0.53369 |
+|   3 |  465.90615 |      0.70005 |
+|   4 |  362.44799 |      0.58247 |
+|   5 |  305.21872 |      0.57772 |
+|   6 |  260.35456 |      0.49170 |
 
-|   segment |   orders_last_90d |   avg_order_value_inr |   customer_tenure_days |   customers |
-|----------:|------------------:|----------------------:|-----------------------:|------------:|
-|         0 |              2.23 |                326.07 |                  58.57 |      204.00 |
-|         1 |             13.93 |                279.35 |                 707.85 |      258.00 |
-|         2 |              5.14 |                742.69 |                 519.12 |      156.00 |
+K = 3 maximizes silhouette, indicating good separation.
+The large inertia drop to this elbow gives way to smaller reductions, so extra
+clusters buy little compactness. Full-data unsupervised profiles are a simplification.
 
-## Comparison
+|   segment |   orders_last_90d |   avg_order_value_inr |   customer_tenure_days |   customers |   refund rate | profile           |
+|----------:|------------------:|----------------------:|-----------------------:|------------:|--------------:|:------------------|
+|         0 |           2.22131 |             325.94809 |               60.98634 |         366 |       0.11407 | New occasional    |
+|         1 |          14.00485 |             278.58495 |              704.57282 |         412 |       0.09904 | Frequent regulars |
+|         2 |           5.12222 |             740.00370 |              510.99259 |         270 |       0.12778 | Premium baskets   |
 
-Stratified group splits by customer, seed 2604. Fit 2399, validation 799,
-test 802. Scaling and one-hot encoding fit only on training rows.
-Search thresholds 0.05 to 0.80 by 0.01 on validation F1. Recall measures coverage
-of requests. Precision limits unnecessary reviews. F1 gives both a voice under
-class imbalance. Matrices are [[TN, FP], [FN, TP]]. AUC is ROC-AUC.
+## Split and baselines
 
-|               |   threshold |   accuracy |   precision |   recall |     F1 |    AUC | matrix                |
-|:--------------|------------:|-----------:|------------:|---------:|-------:|-------:|:----------------------|
-| Logistic      |      0.1800 |     0.8661 |      0.3830 |   0.4235 | 0.4022 | 0.7645 | [[656, 58], [49, 36]] |
-| Forest        |      0.2300 |     0.8786 |      0.4118 |   0.3294 | 0.3660 | 0.7096 | [[674, 40], [57, 28]] |
-| XGBoost       |      0.1800 |     0.8523 |      0.3514 |   0.4588 | 0.3980 | 0.7471 | [[642, 72], [46, 39]] |
-| Logistic test |      0.1800 |     0.8379 |      0.3333 |   0.5116 | 0.4037 | 0.7620 | [[628, 88], [42, 44]] |
+80/20 stratified order split with seed 42. Customer IDs may recur across sets.
+Use delivery, basket, customer history, weather and wallet features plus one-hot
+segment. Exclude IDs and target. The logistic scaler fits inside each training fold.
 
-Selected **Logistic** on validation F1. Only the last row uses test data.
-High starts at 0.180, Medium at 0.090 (half the alert threshold as a
-watch band), Low below that. Override both via predict_refund_risk.
-Only the high cutoff determines the binary prediction.
+|   refund_requested |   train |   test |
+|-------------------:|--------:|-------:|
+|                  0 |    2858 |    715 |
+|                  1 |     342 |     85 |
 
-## Validation permutation importance
+Always predicting no request gives 89.3750% accuracy.
+The majority class dominates this score. This rule misses every request.
+ROC AUC measures ranking across thresholds without rewarding a fixed majority decision.
 
-Mean decline in ROC-AUC over five shuffles. Correlated features can hide
-importance. Negative values indicate no reliable gain on this split.
+### Standardized logistic confusion matrix
 
-|                      |   AUC drop |
-|:---------------------|-----------:|
-| delay_min            |     0.1746 |
-| restaurant_rating    |     0.0543 |
-| tenure_capped        |     0.0041 |
-| log_value            |     0.0028 |
-| orders_last_90d      |     0.0026 |
-| large_basket         |     0.0025 |
-| peak                 |     0.0005 |
-| city_tier            |     0.0003 |
-| membership_level     |    -0.0000 |
-| delay_ratio          |    -0.0001 |
-| delivery_distance_km |    -0.0004 |
-| payment_mode         |    -0.0013 |
-| rain                 |    -0.0019 |
-| relative_value       |    -0.0047 |
+|          |   Predicted 0 |   Predicted 1 |
+|:---------|--------------:|--------------:|
+| Actual 0 |           713 |             2 |
+| Actual 1 |            66 |            19 |
 
-Synthetic labels are stochastic. Probabilities have no external calibration.
-Results depend on the split and cannot establish eligibility or causal effects.
+## Five stratified training folds and test results
+
+All confusion counts and classification metrics below use 0.5 on test.
+Gap is training AUC minus mean CV AUC. Gaps over 0.03 flag possible overfitting
+as a diagnostic heuristic. CV standard deviations use the population formula.
+
+|              |         TN |        FP |        FN |        TP |   precision |   recall |       F1 |   test AUC |   train AUC |   CV mean |   CV std |      gap | overfit concern   |
+|:-------------|-----------:|----------:|----------:|----------:|------------:|---------:|---------:|-----------:|------------:|----------:|---------:|---------:|:------------------|
+| Logistic     | 713.000000 |  2.000000 | 66.000000 | 19.000000 |    0.904762 | 0.223529 | 0.358491 |   0.795886 |    0.782372 |  0.770985 | 0.023440 | 0.011387 | low               |
+| Forest       | 712.000000 |  3.000000 | 68.000000 | 17.000000 |    0.850000 | 0.200000 | 0.323810 |   0.755689 |    1.000000 |  0.720779 | 0.023340 | 0.279221 | yes               |
+| XGB          | 703.000000 | 12.000000 | 64.000000 | 21.000000 |    0.636364 | 0.247059 | 0.355932 |   0.729083 |    1.000000 |  0.686559 | 0.020428 | 0.313441 | yes               |
+| Forest tuned | 714.000000 |  1.000000 | 71.000000 | 14.000000 |    0.933333 | 0.164706 | 0.280000 |   0.788318 |    0.849942 |  0.764016 | 0.028577 | 0.085926 | yes               |
+| XGB tuned    | 715.000000 |  0.000000 | 70.000000 | 15.000000 |    1.000000 | 0.176471 | 0.300000 |   0.797869 |    0.812611 |  0.770938 | 0.031647 | 0.041673 | yes               |
+
+GridSearchCV enumerated the forest grid. RandomizedSearchCV sampled eight XGB combinations.
+Test rows for tuned models use best_estimator_.
+
+| search       |   combinations | best_params_                                                   |   CV AUC |
+|:-------------|---------------:|:---------------------------------------------------------------|---------:|
+| Forest tuned |              9 | {'max_depth': 6, 'min_samples_leaf': 15}                       | 0.764016 |
+| XGB tuned    |              8 | {'min_child_weight': 1, 'max_depth': 2, 'learning_rate': 0.05} | 0.770938 |
+
+Best untuned model Logistic. Champion **Logistic** chosen by highest mean
+training CV ROC AUC across all five candidates before examining test outcomes.
+
+## Decision cost
+
+INR 15 per false positive and INR 120 per false negative.
+
+|   threshold |        TN |       FP |       FN |       TP |   precision |   recall |      F1 |        INR |
+|------------:|----------:|---------:|---------:|---------:|------------:|---------:|--------:|-----------:|
+|     0.20000 | 654.00000 | 61.00000 | 50.00000 | 35.00000 |     0.36458 |  0.41176 | 0.38674 | 6915.00000 |
+|     0.30000 | 697.00000 | 18.00000 | 57.00000 | 28.00000 |     0.60870 |  0.32941 | 0.42748 | 7110.00000 |
+|     0.40000 | 711.00000 |  4.00000 | 63.00000 | 22.00000 |     0.84615 |  0.25882 | 0.39640 | 7620.00000 |
+|     0.50000 | 713.00000 |  2.00000 | 66.00000 | 19.00000 |     0.90476 |  0.22353 | 0.35849 | 7950.00000 |
+
+RISK_THRESHOLD = 0.2. Selecting the minimum cost on test as requested
+makes that cost optimistic and calls for a fresh evaluation before operational use.

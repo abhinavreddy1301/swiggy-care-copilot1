@@ -1,159 +1,276 @@
-"""Select a refund alert model on validation F1 and evaluate once on held-out customers."""
+"""Rank models on training-fold AUC and report the prescribed test diagnostics."""
+
+from datetime import date
 
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
-    accuracy_score,
     confusion_matrix,
-    f1_score,
     precision_score,
     recall_score,
+    f1_score,
     roc_auc_score,
 )
-from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.model_selection import (
+    train_test_split,
+    StratifiedKFold,
+    cross_val_score,
+    GridSearchCV,
+    RandomizedSearchCV,
+)
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
-
+from sklearn.preprocessing import StandardScaler
+from xgboost import XGBClassifier
 from src.data import CLEAN, DOC, MODELS, SEED
-from src.features import CATEGORIES, NUMERIC, engineer
-from src.segments import segment
+
+FEATURES = [
+    "late_minutes",
+    "restaurant_rating",
+    "large_basket",
+    "payment_mode_Wallet",
+    "tenure_capped",
+    "delay_ratio",
+    "order_hour",
+    "delivery_distance_km",
+    "order_value_inr",
+    "membership_level_code",
+    "weather_Rain",
+    "orders_last_90d",
+    "avg_order_value_inr",
+]
+CV = StratifiedKFold(5, shuffle=True, random_state=SEED)
 
 
-def split(frame, n):
-    splitter = StratifiedGroupKFold(n, shuffle=True, random_state=SEED)
-    a, b = next(splitter.split(frame, frame.refund_requested, frame.customer_id))
-    return frame.iloc[a], frame.iloc[b]
+def design(table):
+    """Align sparse dummy columns for a single order or a whole dataset."""
+    matrix = pd.get_dummies(table, columns=["segment"], dtype=int)
+    return matrix.reindex(
+        columns=FEATURES + ["segment_0", "segment_1", "segment_2"], fill_value=0
+    )
 
 
-def evaluate(y, p, t):
-    labels = p >= t
-    return {
-        "threshold": t,
-        "accuracy": accuracy_score(y, labels),
-        "precision": precision_score(y, labels, zero_division=0),
-        "recall": recall_score(y, labels),
-        "F1": f1_score(y, labels),
-        "AUC": roc_auc_score(y, p),
-        "matrix": confusion_matrix(y, labels).tolist(),
+def split():
+    orders = pd.read_csv(CLEAN / "orders_model.csv")
+    return train_test_split(
+        orders, test_size=0.2, random_state=SEED, stratify=orders.refund_requested
+    )
+
+
+def metrics(y, p, t=0.5):
+    flag = p >= t
+    tn, fp, fn, tp = confusion_matrix(y, flag, labels=[0, 1]).ravel()
+    return dict(
+        TN=tn,
+        FP=fp,
+        FN=fn,
+        TP=tp,
+        precision=precision_score(y, flag, zero_division=0),
+        recall=recall_score(y, flag, zero_division=0),
+        F1=f1_score(y, flag, zero_division=0),
+    )
+
+
+def logistic(l1=0):
+    return make_pipeline(
+        StandardScaler(),
+        LogisticRegression(
+            solver="liblinear", l1_ratio=l1, C=1, max_iter=2000, random_state=SEED
+        ),
+    )
+
+
+def fit_models(x, y):
+    models = {
+        "Logistic": logistic(),
+        "Forest": RandomForestClassifier(
+            random_state=SEED, n_estimators=100, oob_score=True
+        ),
+        "XGB": XGBClassifier(random_state=SEED, n_estimators=100, n_jobs=1),
     }
+    cv = {}
+    for name, m in models.items():
+        scores = cross_val_score(m, x, y, cv=CV, scoring="roc_auc")
+        cv[name] = (scores.mean(), scores.std())
+        m.fit(x, y)
+    searches = {
+        "Forest tuned": GridSearchCV(
+            models["Forest"],
+            {"max_depth": [3, 6, None], "min_samples_leaf": [1, 5, 15]},
+            cv=CV,
+            scoring="roc_auc",
+        ),
+        "XGB tuned": RandomizedSearchCV(
+            models["XGB"],
+            {
+                "max_depth": [2, 3, 5],
+                "learning_rate": [0.025, 0.05, 0.1],
+                "min_child_weight": [1, 5, 10],
+            },
+            n_iter=8,
+            random_state=SEED,
+            cv=CV,
+            scoring="roc_auc",
+        ),
+    }
+    tuning = []
+    for name, search in searches.items():
+        search.fit(x, y)
+        models[name] = search.best_estimator_
+        cv[name] = (
+            search.best_score_,
+            search.cv_results_["std_test_score"][search.best_index_],
+        )
+        tuning.append(
+            [
+                name,
+                len(search.cv_results_["params"]),
+                search.best_params_,
+                search.best_score_,
+            ]
+        )
+    return (
+        models,
+        cv,
+        pd.DataFrame(
+            tuning, columns=["search", "combinations", "best_params_", "CV AUC"]
+        ),
+    )
 
 
 def train():
-    dev, test = split(pd.read_csv(CLEAN / "orders.csv"), 5)
-    fit, val = split(dev, 4)
-    profiles = segment(fit)
-    models = {
-        "Logistic": LogisticRegression(max_iter=1000, random_state=SEED),
-        "Forest": RandomForestClassifier(
-            n_estimators=200, min_samples_leaf=5, random_state=SEED, n_jobs=2
-        ),
-    }
-    try:
-        from xgboost import XGBClassifier
-    except ImportError:
-        print("XGBoost unavailable")
-    else:
-        models["XGBoost"] = XGBClassifier(
-            n_estimators=100,
-            max_depth=3,
-            learning_rate=0.05,
-            random_state=SEED,
-            n_jobs=2,
-        )
+    train_set, test = split()
+    x, y = design(train_set), train_set.refund_requested
+    xt, yt = design(test), test.refund_requested
+    models, cv, tuning = fit_models(x, y)
+    baseline = max((n for n in models if "tuned" not in n), key=lambda n: cv[n][0])
+    winner = max(models, key=lambda n: cv[n][0])
     rows = {}
-    pipelines = {}
-    for name, model in models.items():
-        prep = ColumnTransformer(
-            [
-                ("numeric", StandardScaler(), NUMERIC),
-                ("category", OneHotEncoder(handle_unknown="ignore"), CATEGORIES),
-            ]
-        )
-        pipe = make_pipeline(prep, model).fit(engineer(fit), fit.refund_requested)
-        p = pipe.predict_proba(engineer(val))[:, 1]
-        threshold = max(
-            np.arange(5, 81) / 100, key=lambda t: f1_score(val.refund_requested, p >= t)
-        )
-        rows[name] = evaluate(val.refund_requested, p, threshold)
-        pipelines[name] = pipe
-    best = max(rows, key=lambda k: rows[k]["F1"])
-    pipe = pipelines[best]
-    t = float(rows[best]["threshold"])
-    rows[best + " test"] = evaluate(
-        test.refund_requested, pipe.predict_proba(engineer(test))[:, 1], t
-    )
+    for name, m in models.items():
+        p = m.predict_proba(xt)[:, 1]
+        tr = roc_auc_score(y, m.predict_proba(x)[:, 1])
+        gap = tr - cv[name][0]
+        rows[name] = {
+            **metrics(yt, p),
+            "test AUC": roc_auc_score(yt, p),
+            "train AUC": tr,
+            "CV mean": cv[name][0],
+            "CV std": cv[name][1],
+            "gap": gap,
+            "overfit concern": "yes" if gap > 0.03 else "low",
+        }
     scores = pd.DataFrame(rows).T
     scores.to_csv(MODELS / "evaluation.csv")
-    importance = permutation_importance(
-        pipe,
-        engineer(val),
-        val.refund_requested,
-        scoring="roc_auc",
-        random_state=SEED,
-        n_repeats=5,
+    p = models[winner].predict_proba(xt)[:, 1]
+    costs = pd.DataFrame(
+        {t: metrics(yt, p, t) for t in [0.2, 0.3, 0.4, 0.5]}
+    ).T.rename_axis("threshold")
+    costs["INR"] = 15 * costs.FP + 120 * costs.FN
+    threshold = float(costs.INR.idxmin())
+    costs.to_csv(MODELS / "costs.csv")
+    registry = []
+    for version, name in [("v1", baseline), ("v2", winner)]:
+        file = f"model_{version}.pkl"
+        joblib.dump(models[name], MODELS / file, compress=3)
+        params = models[name].get_params()
+        key = {
+            k: v
+            for k, v in params.items()
+            if k
+            in [
+                "n_estimators",
+                "max_depth",
+                "learning_rate",
+                "min_samples_leaf",
+                "min_child_weight",
+                "logisticregression__C",
+                "logisticregression__solver",
+            ]
+        }
+        registry.append(
+            [
+                file,
+                "data/processed/orders_model.csv",
+                name,
+                key,
+                rows[name]["test AUC"],
+                rows[name]["F1"],
+                date.today(),
+            ]
+        )
+    reg = pd.DataFrame(
+        registry,
+        columns=[
+            "file",
+            "data",
+            "model",
+            "parameters",
+            "test AUC",
+            "F1 at 0.5",
+            "training date",
+        ],
     )
-    ranks = pd.Series(
-        importance.importances_mean, index=engineer(val).columns, name="AUC drop"
-    ).sort_values(ascending=False)
-    ranks.to_csv(MODELS / "importance.csv")
-    joblib.dump((pipe, t), MODELS / "refund.joblib", compress=3)
-    registry = f"""# Model registry · seed {SEED}
+    (MODELS / "model_registry.md").write_text(
+        "# Refund models\n\n"
+        + reg.to_markdown(index=False, floatfmt=".6f")
+        + f"\n\nBoth selected by training CV AUC. v1 covers untuned candidates and v2 includes searches. They can coincide. Serving uses v2 at {threshold}.\n",
+        encoding="utf8",
+    )
+    counts = pd.DataFrame({"train": y.value_counts(), "test": yt.value_counts()})
+    cm = pd.DataFrame(
+        confusion_matrix(yt, models["Logistic"].predict(xt)),
+        index=["Actual 0", "Actual 1"],
+        columns=["Predicted 0", "Predicted 1"],
+    )
+    report = f"""# Refund risk at delivery
 
-- refund.joblib stores the fitted {best} pipeline and alert threshold {t:.2f}.
-  Input schema in src.features, output probability of refund_requested=1.
-  See evaluation.csv and importance.csv. Rebuild with python -m src.train.
-- segments.joblib stores standardized customer KMeans on src.segments.PROFILE.
-- tickets.joblib stores character TF-IDF, MiniLM transform and six-way logistic regression. Rebuild with python -m src.text.
-"""
-    (MODELS / "model_registry.md").write_text(registry, encoding="utf8")
-    report = f"""# Refund request prediction at delivery
+{(CLEAN / "segments.md").read_text(encoding="utf8")}
+## Split and baselines
 
-Flag orders for review once actual delivery time is known. Identifiers, age, tickets
-and outcomes are excluded. Use lateness and fraction of promised time overdue,
-rain, city tier and evening peak (19–22) for delivery context. Include distance,
-rating, five-plus item baskets, payment, membership, frequency, tenure capped at
-400 days (synthetic plateau), log price and price relative to usual spend.
+80/20 stratified order split with seed 42. Customer IDs may recur across sets.
+Use delivery, basket, customer history, weather and wallet features plus one-hot
+segment. Exclude IDs and target. The logistic scaler fits inside each training fold.
 
-## Customer segments
+{counts.to_markdown()}
 
-Standardized frequency, typical spend and tenure distinguish the three simulated
-customer profiles. KMeans uses one row per training customer. These descriptive
-segments stay outside the classifier to avoid duplicating customer features.
+Always predicting no request gives {(yt == 0).mean():.4%} accuracy.
+The majority class dominates this score. This rule misses every request.
+ROC AUC measures ranking across thresholds without rewarding a fixed majority decision.
 
-{profiles.to_markdown(floatfmt=".2f")}
+### Standardized logistic confusion matrix
 
-## Comparison
+{cm.to_markdown()}
 
-Stratified group splits by customer, seed {SEED}. Fit {len(fit)}, validation {len(val)},
-test {len(test)}. Scaling and one-hot encoding fit only on training rows.
-Search thresholds 0.05 to 0.80 by 0.01 on validation F1. Recall measures coverage
-of requests. Precision limits unnecessary reviews. F1 gives both a voice under
-class imbalance. Matrices are [[TN, FP], [FN, TP]]. AUC is ROC-AUC.
+## Five stratified training folds and test results
 
-{scores.astype({c: float for c in scores if c != "matrix"}).to_markdown(floatfmt=".4f")}
+All confusion counts and classification metrics below use 0.5 on test.
+Gap is training AUC minus mean CV AUC. Gaps over 0.03 flag possible overfitting
+as a diagnostic heuristic. CV standard deviations use the population formula.
 
-Selected **{best}** on validation F1. Only the last row uses test data.
-High starts at {t:.3f}, Medium at {t / 2:.3f} (half the alert threshold as a
-watch band), Low below that. Override both via predict_refund_risk.
-Only the high cutoff determines the binary prediction.
+{scores.to_markdown(floatfmt=".6f")}
 
-## Validation permutation importance
+GridSearchCV enumerated the forest grid. RandomizedSearchCV sampled eight XGB combinations.
+Test rows for tuned models use best_estimator_.
 
-Mean decline in ROC-AUC over five shuffles. Correlated features can hide
-importance. Negative values indicate no reliable gain on this split.
+{tuning.to_markdown(index=False, floatfmt=".6f")}
 
-{ranks.to_frame().to_markdown(floatfmt=".4f")}
+Best untuned model {baseline}. Champion **{winner}** chosen by highest mean
+training CV ROC AUC across all five candidates before examining test outcomes.
 
-Synthetic labels are stochastic. Probabilities have no external calibration.
-Results depend on the split and cannot establish eligibility or causal effects.
+## Decision cost
+
+INR 15 per false positive and INR 120 per false negative.
+
+{costs.to_markdown(floatfmt=".5f")}
+
+RISK_THRESHOLD = {threshold}. Selecting the minimum cost on test as requested
+makes that cost optimistic and calls for a fresh evaluation before operational use.
 """
     (DOC / "modelling_report.md").write_text(report, encoding="utf8")
-    print(scores.to_string())
+    print(report)
 
 
 if __name__ == "__main__":
