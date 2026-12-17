@@ -83,3 +83,55 @@ INR 15 per false positive and INR 120 per false negative.
 
 RISK_THRESHOLD = 0.2. Selecting the minimum cost on test as requested
 makes that cost optimistic and calls for a fresh evaluation before operational use.
+
+## Regularization
+
+Both standardized fits use liblinear (supports L1) at C = 1. L2 zeros
+0, L1 zeros 4. L1 removes tenure_capped, delay_ratio, segment_1, segment_2.
+
+## Forest explanation
+
+Untuned forest out-of-bag accuracy 0.900625. Top ten by impurity
+with test permutation ROC AUC decreases over ten shuffles, for explanation only.
+
+|                      |   impurity |   AUC drop |   shuffle SD |
+|:---------------------|-----------:|-----------:|-------------:|
+| delay_ratio          |   0.195421 |   0.053309 |     0.017259 |
+| late_minutes         |   0.157208 |   0.045320 |     0.019225 |
+| delivery_distance_km |   0.111649 |  -0.006398 |     0.010548 |
+| order_value_inr      |   0.109124 |  -0.000281 |     0.009737 |
+| avg_order_value_inr  |   0.106904 |   0.005106 |     0.012881 |
+| restaurant_rating    |   0.086883 |   0.033553 |     0.012645 |
+| orders_last_90d      |   0.066207 |   0.012311 |     0.009903 |
+| order_hour           |   0.061430 |  -0.002025 |     0.012169 |
+| tenure_capped        |   0.033261 |  -0.003845 |     0.004814 |
+| large_basket         |   0.018685 |   0.000237 |     0.004057 |
+
+Lateness and rating capture delays and restaurant experience, both plausible drivers of requests.
+Continuous spend and distance can attract splits simply because they offer many cut points.
+No clear positive signal above one shuffle SD for delivery_distance_km, order_value_inr, avg_order_value_inr, order_hour, tenure_capped, large_basket.
+Correlated predictors can mask each other so this is a diagnostic, not a causal test.
+
+## Fairness at 0.2
+
+|                     |      Metro |     Tier-2 |
+|:--------------------|-----------:|-----------:|
+| orders              | 634.000000 | 166.000000 |
+| positives           |  67.000000 |  18.000000 |
+| risk share          |   0.105678 |   0.174699 |
+| recall              |   0.402985 |   0.444444 |
+| precision           |   0.402985 |   0.275862 |
+| false positive rate |   0.070547 |   0.141892 |
+
+|                     |   absolute gap | within 0.05   | mitigation if exceeded                       |
+|:--------------------|---------------:|:--------------|:---------------------------------------------|
+| risk share          |       0.069021 | False         | Audit tier proxies and recalibrate           |
+| recall              |       0.041459 | True          | Weight missed Tier-2 requests during fitting |
+| precision           |       0.127123 | False         | Calibrate scores on balanced tier samples    |
+| false positive rate |       0.071345 | False         | Review alerts for systematic false alarms    |
+
+Use five percentage points as an illustrative review tolerance. True means
+provisionally acceptable, False calls for investigation. The small Tier-2
+positive count makes these gaps indicative only. Risk share measures demographic
+parity. Equalized odds compares recall and false positive rate. Precision
+additionally describes how often an alert is correct.

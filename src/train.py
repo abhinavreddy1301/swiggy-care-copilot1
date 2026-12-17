@@ -26,6 +26,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 from src.data import CLEAN, DOC, MODELS, SEED
+from src.diagnostics import diagnostics
 
 FEATURES = [
     "late_minutes",
@@ -269,6 +270,7 @@ INR 15 per false positive and INR 120 per false negative.
 RISK_THRESHOLD = {threshold}. Selecting the minimum cost on test as requested
 makes that cost optimistic and calls for a fresh evaluation before operational use.
 """
+    report += diagnostics(models, logistic, x, y, xt, yt, p, threshold, test)
     (DOC / "modelling_report.md").write_text(report, encoding="utf8")
     print(report)
 
