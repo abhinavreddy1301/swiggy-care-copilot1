@@ -1,44 +1,63 @@
-"""Local history with parameterized queries and one connection per operation."""
+"""One in-process conversation. Keep full recall independent of the prompt budget."""
 
-import json
 import re
-import sqlite3
-from contextlib import closing
+from threading import RLock
+from src.encoder import embed
+from src.rag import cosine_sim
 
-from src.data import ROOT
-
-DB = ROOT / "care.sqlite3"
+MAX_CONTEXT_TOKENS = 150
 
 
-def execute(sql, args):
-    with closing(sqlite3.connect(DB)) as conn, conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, session TEXT, payload TEXT)"
+class Memory:
+    def __init__(self):
+        self.buffer = []
+        self.key_facts = {}
+        self.vector_memory = []
+        self.lock = RLock()
+
+    def update_facts(self, text, order_id=None):
+        name = re.search(r"\b(?:i am|my name is)\s+([a-z'-]+)", text, re.I)
+        city = re.search(r"\bfrom\s+([a-z'-]+)", text, re.I)
+        if name:
+            self.key_facts["name"] = name[1].title()
+        if city and city[1].lower() not in {"my", "the", "a"}:
+            self.key_facts["city"] = city[1].title()
+        if order_id:
+            self.key_facts["order_id"] = order_id
+
+    def remember(self, user, answer):
+        self.buffer.extend(
+            [{"role": "user", "text": user}, {"role": "AI", "text": answer}]
         )
-        return conn.execute(sql, args).fetchall()
+        self.vector_memory.append(
+            {
+                "turn": len(self.vector_memory) + 1,
+                "text": user,
+                "vector": embed([user])[0],
+            }
+        )
 
+    def history_for_prompt(self):
+        view = []
+        used = 0
+        for item in reversed(self.buffer):
+            length = len(item["text"].split())
+            if used + length > MAX_CONTEXT_TOKENS:
+                break
+            view.append(item)
+            used += length
+        return view[::-1]
 
-def save(session_id, question, response, categories, order_id, citations):
-    question = re.sub(r"\S+@\S+|\b\d{10,}\b", "[redacted]", question)
-    payload = {
-        "question": question,
-        "response": response,
-        "categories": categories,
-        "order_id": order_id,
-        "citations": citations,
-    }
-    execute(
-        "INSERT INTO turns(session,payload) VALUES (?,?)",
-        (session_id, json.dumps(payload)),
-    )
-
-
-def history(session_id):
-    rows = execute(
-        "SELECT payload FROM turns WHERE session=? ORDER BY id", (session_id,)
-    )
-    return [json.loads(row[0]) for row in rows]
-
-
-def clear(session_id):
-    execute("DELETE FROM turns WHERE session=?", (session_id,))
+    def recall(self, query, k=2):
+        if not self.vector_memory:
+            return []
+        q = embed([query])[0]
+        matches = [
+            {
+                "turn": row["turn"],
+                "text": row["text"],
+                "score": cosine_sim(q, row["vector"]),
+            }
+            for row in self.vector_memory
+        ]
+        return sorted(matches, key=lambda m: m["score"], reverse=True)[:k]
